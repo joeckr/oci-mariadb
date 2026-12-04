@@ -32,6 +32,12 @@ spec:
         - name: mariadb-storage
           persistentVolumeClaim:
             claimName: mariadb-pvc
+        - name: mariadb-run
+          emptyDir: {}
+        - name: mariadb-log
+          emptyDir: {}
+        - name: mariadb-tmp
+          emptyDir: {}
         {{- if .Values.initSchema.enabled }}
         - name: mariadb-schema
           configMap:
@@ -66,6 +72,12 @@ spec:
           volumeMounts:
             - name: mariadb-storage
               mountPath: /var/lib/mysql
+            - name: mariadb-run
+              mountPath: /run/mariadb
+            - name: mariadb-log
+              mountPath: /var/log/mysql
+            - name: mariadb-tmp
+              mountPath: /tmp
             {{- if .Values.initSchema.enabled }}
             - name: mariadb-schema
               mountPath: /docker-entrypoint-initdb.d/schema.sql

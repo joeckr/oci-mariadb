@@ -85,21 +85,21 @@ hk check --all
 description = "Lint Helm chart"
 depends = ["helm-d"]
 run = """
-helm lint chart/
+helm lint deploy/helm/
 """
 
 [tasks.helm-t]
 description = "Render Helm chart templates"
 depends = ["helm-d"]
 run = """
-helm template test chart/ > rendered.yaml
+helm template test deploy/helm/ > rendered.yaml
 """
 
 [tasks.helm-i]
 description = "Install Helm chart"
 depends = ["helm-d"]
 run = """
-helm install test chart/
+helm install test deploy/helm/
 """
 
 [tasks.helm-u]
@@ -111,7 +111,13 @@ helm uninstall test
 [tasks.helm-d]
 description = "Build Helm chart dependencies"
 run = """
-helm dependency build chart/
+helm dependency build deploy/helm/
+"""
+
+[tasks.trivy-config]
+description = "Scan deploy/ for IaC misconfigurations with Trivy"
+run = """
+trivy config --severity CRITICAL,HIGH --exit-code 1 deploy
 """
 
 [tasks.trivy-fs]

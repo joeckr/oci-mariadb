@@ -31,7 +31,12 @@ steps {
 
   ["helm-lint"] {
     glob = Regex(#"^.*(Chart\.yaml|values\.yaml|templates/.*\\.yaml)$"#)
-    check = "helm lint chart/"
+    check = "helm lint deploy/helm/"
+  }
+
+  ["trivy-config"] {
+    glob = Regex(#"^deploy/.*\.(tf|tofu|yml|yaml)$"#)
+    check = "trivy config --severity CRITICAL,HIGH --exit-code 1 deploy"
   }
 }
 
