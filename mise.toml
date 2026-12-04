@@ -1,16 +1,16 @@
 [tools]
-betterleaks = "latest"
+betterleaks = "1.8.1"
 "go:github.com/google/addlicense" = "v1.2.0"
 trivy = "v0.74.0"
 helm = "v3.14.0"
 actionlint = "v1.7.1"
 hadolint = "2.15.1"
-shellcheck = "latest"
-zizmor = "latest"
-hk = "latest"
-pkl = "latest"
-tombi = "latest"
-yamllint = "latest"
+shellcheck = "0.11.0"
+zizmor = "1.30.1"
+hk = "2.0.1"
+pkl = "0.32.1"
+tombi = "1.5.5"
+yamllint = "1.38.0"
 
 [tasks.install]
 description = "Install tools, hook up hooks, configure repo settings, and prepare environment"
@@ -85,21 +85,21 @@ hk check --all
 description = "Lint Helm chart"
 depends = ["helm-d"]
 run = """
-helm lint chart/
+helm lint deploy/helm/
 """
 
 [tasks.helm-t]
 description = "Render Helm chart templates"
 depends = ["helm-d"]
 run = """
-helm template test chart/ > rendered.yaml
+helm template test deploy/helm/ > rendered.yaml
 """
 
 [tasks.helm-i]
 description = "Install Helm chart"
 depends = ["helm-d"]
 run = """
-helm install test chart/
+helm install test deploy/helm/
 """
 
 [tasks.helm-u]
@@ -111,7 +111,13 @@ helm uninstall test
 [tasks.helm-d]
 description = "Build Helm chart dependencies"
 run = """
-helm dependency build chart/
+helm dependency build deploy/helm/
+"""
+
+[tasks.trivy-config]
+description = "Scan deploy/ for IaC misconfigurations with Trivy"
+run = """
+trivy config --severity CRITICAL,HIGH --exit-code 1 deploy
 """
 
 [tasks.trivy-fs]

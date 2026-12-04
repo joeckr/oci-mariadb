@@ -23,6 +23,7 @@ app:
     fsGroup: 1031
   securityContext:
     allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
     capabilities:
       drop:
         - ALL
