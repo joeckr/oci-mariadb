@@ -132,4 +132,4 @@ If you find this project useful, consider supporting my work on [Ko-fi](https://
 
 ## License
 
-Please refer to the `LICENSE` file for details.
+Licensed under the Apache License, Version 2.0. Please refer to the [LICENSE](LICENSE) file for details. This license applies to the repository files (Dockerfiles, scripts, configurations, and Helm charts); upstream software packaged inside the container image retains its respective license (documented in the published SBOM).
