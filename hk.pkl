@@ -25,13 +25,18 @@ steps {
 
   ["addlicense"] {
     types = List("python", "go", "javascript", "rust")
-    check = "addlicense -check -c 'Joseph Christopher King' -l mit {{files}}"
-    fix = "addlicense -c 'Joseph Christopher King' -l mit -v {{files}}"
+    check = "addlicense -check -c 'Joseph Christopher King' -l apache {{files}}"
+    fix = "addlicense -c 'Joseph Christopher King' -l apache -v {{files}}"
   }
 
   ["helm-lint"] {
     glob = Regex(#"^.*(Chart\.yaml|values\.yaml|templates/.*\\.yaml)$"#)
-    check = "helm lint chart/"
+    check = "helm lint deploy/helm/"
+  }
+
+  ["trivy-config"] {
+    glob = Regex(#"^deploy/.*\.(tf|tofu|yml|yaml)$"#)
+    check = "trivy config --severity CRITICAL,HIGH --exit-code 1 deploy"
   }
 }
 

@@ -1,342 +1,90 @@
 # oci-mariadb
 
-[![CI](https://github.com/joeckr/oci-mariadb/actions/workflows/build.yml/badge.svg)](https://github.com/joeckr/oci-mariadb/actions/workflows/build.yml)
-[![Helm](https://github.com/joeckr/oci-mariadb/actions/workflows/helm.yml/badge.svg)](https://github.com/joeckr/oci-mariadb/actions/workflows/helm.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+A rootless, hardened MariaDB container image (`mariadb:12.3-ubi` Red Hat UBI base) and reusable Helm chart designed to run under arbitrary non-root UIDs in Kubernetes clusters enforcing the `restricted` Pod Security Standard.
 
-A hardened, rootless MariaDB container image and Helm chart designed for rootless, security-hardened Kubernetes environments running under restricted Pod Security Standards.
+Container images are published to GitHub Container Registry at `ghcr.io/joeckr/mariadb` and Helm charts at `oci://ghcr.io/joeckr/charts/mariadb`.
 
 ---
 
 ## Features
 
-- **Rootless & Arbitrary UID Ready**: Built in compliance with rootless and hardened container standards. Directories are assigned group ownership `gid=0` (`root`) with `g+rwX` permissions, allowing any arbitrary runtime UID to read and write database files.
-- **Red Hat UBI Base**: Built upon the official upstream `mariadb:<version>-ubi` Red Hat Universal Base Images for enterprise security, stability, and consistent patching.
-- **Semantic Release Builds**: Automated GitHub Actions builds producing multi-arch (`linux/amd64`, `linux/arm64`) images tagged with the semantic release version and `latest`.
-- **Production Helm Chart**: Fully configurable Helm chart under [`chart/`](chart/) with persistent storage (PVC), custom environment variables, and schema initialization support.
-- **Schema Initialization**: Automatically bootstrap database schemas on first startup by mounting SQL scripts into `/docker-entrypoint-initdb.d/`.
-- **Developer Experience**: Integrated with [`mise`](https://mise.jdx.dev/) and [`hk`](https://github.com/jdx/hk) for one-command environment setup, linting, security audits, and container orchestration.
+- **Rootless Red Hat UBI Image (`Dockerfile`)**:
+  - Built on `docker.io/library/mariadb:12.3-ubi` running as numeric non-root `USER 1031` with GID 0 (`g+rwX`) permissions across `/var/lib/mysql`, `/run/mariadb`, `/var/log/mysql`, and `/docker-entrypoint-initdb.d`.
+  - Builds and runs cleanly in unprivileged rootless container builders and Kubernetes PSS `restricted` namespaces.
+- **Reusable Helm Chart (`deploy/helm/`)**:
+  - Ready to deploy standalone or as a Helm subchart dependency in `lab-*` repositories.
+  - Hardened PSS `restricted` defaults (`runAsNonRoot: true`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, `RuntimeDefault` seccomp, `automountServiceAccountToken: false`).
+  - Supports external secret management via `secret.existingSecret`, configurable CSI persistent storage (`PVC`), and ConfigMap-based `schema.sql` initialization (`initSchema.enabled`).
+- **Local Compose (`compose.yml` & `compose.upstream.yml`)**:
+  - Compare unmodified upstream behavior against the hardened local build in seconds.
+- **Structured Documentation (`docs/`)**:
+  - Dedicated guides for Helm subchart integration, hardened security architecture, and multi-tier testing.
+- **Environment & Tooling (`mise` & `hk`)**:
+  - `mise.toml`: Tool version management (`helm`, `trivy`, `hadolint`, `actionlint`, `shellcheck`, `zizmor`, `betterleaks`, `addlicense`, `hk`, `pkl`, `tombi`, `yamllint`) and task aliases.
+  - `hk.pkl`: Git hooks and checks enforcing Conventional Commits, branch protection, secret scanning (`betterleaks`), Dockerfile linting (`hadolint`), Helm linting, IaC misconfiguration scanning (`trivy config`), workflow linting/audits (`actionlint`, `zizmor`), YAML/TOML linting, shell checking (`shellcheck`), and license checks.
+- **GitHub Actions CI (`.github/workflows/`)**:
+  - Reusable workflows powered by [`joeckr/ci-templates`](https://github.com/joeckr/ci-templates) (`v1.25.0`):
+    - `lint.yml`: Lints workflows (`actionlint`), Conventional Commits (`commitlint`), `Dockerfile` (`hadolint`), and shell scripts (`shellcheck`).
+    - `security.yml`: Runs `betterleaks`, SBOM generation, `trivy-fs`, `trivy-config` across `deploy/`, and `zizmor`.
+    - `release.yml`: Semantic Versioning (`deploy/helm/Chart.yaml` sync), multi-arch OCI image build & push to GHCR, and Helm chart OCI publish.
+    - `test_release.yml`: PR dry-run validation for semantic release, OCI image build, and Helm chart packaging.
+    - `trivy-image.yml` & `cleanup-ghcr.yml`: Scheduled CVE scans on `ghcr.io/joeckr/mariadb:latest` and GHCR untagged package cleanup.
 
 ---
 
-## Container Images
+## Documentation
 
-Images are built from the upstream `mariadb:12.3-ubi` base image defined in [`Dockerfile`](Dockerfile) and published to GitHub Container Registry (GHCR) under `ghcr.io/joeckr/mariadb` with the semantic release version tag and `latest`.
+Extended guides live under [`docs/`](docs/README.md):
 
----
-
-## Security & Hardened Image Architecture
-
-Modern hardened Kubernetes environments prioritize workload security and least privilege by enforcing strict runtime constraints. This repository is architected to produce rootless, hardened container images that run out-of-the-box under restricted security standards without requiring root privileges.
-
-### Hardened Container Standards (Kubernetes PSS `restricted`)
-
-Under the Kubernetes **Pod Security Admission (PSA)** `restricted` profile and modern hardened container runtimes:
-- **Must Run As Non-Root**: The pod specification sets `securityContext.runAsNonRoot: true` with a dedicated non-root UID (`USER 1031` or dynamic non-root UID). Containers cannot execute as UID 0.
-- **Arbitrary Dynamic UIDs**: Workload environments may assign dynamic arbitrary non-root UIDs. Files and directories required at runtime are configured with group 0 permissions (`chgrp -R 0` and `chmod -R g+rwX`) so any non-root UID can execute and access required assets.
-- **Drop All Capabilities**: The container specification explicitly drops all Linux capabilities (`capabilities.drop: ["ALL"]`).
-- **Disallow Privilege Escalation**: Pods enforce `securityContext.allowPrivilegeEscalation: false` to prevent child processes from acquiring additional privileges.
-- **RuntimeDefault Seccomp**: Workloads enforce `seccompProfile: { type: RuntimeDefault }` to restrict syscalls to safe defaults.
-- **Credential Protection**: Hardened with `automountServiceAccountToken: false` to avoid leaking Kubernetes API tokens to application containers unless explicitly needed.
-- **Unprivileged Ports**: Containers listen on non-privileged ports (> 1024).
-- **Standard Ingress & Storage**: Uses standard Kubernetes `networking.k8s.io/v1` `Ingress` and standard CSI PersistentVolumeClaims.
-
-### Rootless Build Environment Compliance
-
-Building container images inside secure or unprivileged environments (such as rootless Podman/Buildah on developer workstations, or unprivileged Kubernetes CI runners like Tekton or Kaniko) requires that the build process itself does not rely on host `root` privileges or the legacy root-owned Docker daemon socket (`/var/run/docker.sock`).
-
-This repository's `Dockerfile` is engineered for complete rootless build support:
-- **No Host Root Required**: Builds execute and succeed cleanly under unprivileged user namespaces without needing `sudo` or privileged container builders.
-- **User Namespace Friendly Permissions**: Layer modifications rely on `chgrp -R 0` and group-based permissions (`g+rwX`), which map cleanly into subordinate UID/GID allocations (`/etc/subuid` and `/etc/subgid`) without failing on host-restricted `chown` operations.
-- **Unprivileged Local Build**: Run `mise run build` (`podman buildx build --platform linux/amd64 -t ghcr.io/joeckr/mariadb:test . --load`) or `mise run compose` to build locally without root escalation.
-
-### Compliance Matrix
-
-| Security Dimension | Restricted Standard Requirement | Implementation in This Repo |
-|---|---|---|
-| **Build Execution** | Unprivileged / rootless builder compatible | Builds unprivileged via rootless Podman/Buildah (`mise run build`) |
-| **User ID** | Non-root UID (`runAsNonRoot: true`) / dynamic UID | `USER 1031` in Dockerfile + `runAsNonRoot: true` in Helm |
-| **Group Permissions** | GID 0 (`root` group) with `g+rwX` | `chgrp -R 0` & `chmod -R g+rwX` on runtime paths |
-| **Capabilities** | Must drop `ALL` capabilities | `capabilities.drop: ["ALL"]` in Helm chart |
-| **Privilege Escalation** | Prohibited (`allowPrivilegeEscalation: false`) | Configured in Helm `securityContext` |
-| **Seccomp Profile** | `RuntimeDefault` or `Localhost` | `seccompProfile: { type: RuntimeDefault }` |
-| **Service Account Token** | Disabled unless required | Hardened in pod configuration |
-| **Port Binding** | Unprivileged (> 1024) | Listens on port `3306` |
-| **Storage Layer** | Kubernetes CSI StorageClass | Standard PVC template with configurable `storageClass` |
----
-
-## Local Environment & Podman Setup
-
-To ensure containerized applications and Helm charts tested locally run cleanly when deployed to hardened Kubernetes environments, this repository is designed to be used alongside the Podman configuration in [joeckr/dotfiles](https://github.com/joeckr/dotfiles).
-
-The dotfiles repository provides a centralized [`containers.conf`](https://github.com/joeckr/dotfiles/blob/main/containers/containers.conf) (deployed to `~/.config/containers/containers.conf`) that configures Podman to enforce rootless and hardened container runtime restrictions in testing:
-
-| Security Rule | Podman Configuration | Description |
-|---|---|---|
-| **Random UID (`MustRunAsRange`)** | `userns = "auto"` | Allocates dynamic subordinate UID/GID ranges from `/etc/subuid` and `/etc/subgid`. Containers run unprivileged without mapping host root. |
-| **Drop Capabilities** | `default_capabilities = ["NET_BIND_SERVICE"]` | Drops standard root capabilities (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID`, `SYS_CHROOT`, etc.) and permits only `NET_BIND_SERVICE`. |
-| **Disallow Privileged** | `privileged = false` | Disallows privileged container execution by default. |
-| **Seccomp Profile** | `seccomp_profile = "/usr/share/containers/seccomp.json"` | Enforces the runtime default seccomp profile (`RuntimeDefault`). |
-| **Namespace Isolation** | `cgroupns`, `ipcns`, `pidns`, `utsns = "private"` | Enforces private container namespaces (host namespaces are forbidden in restricted profiles). |
-
-### macOS Podman Machine Integration
-
-On macOS, the dotfiles installer script (`brew/podman.sh`) automates the machine lifecycle:
-
-1. Deploys `containers/containers.conf` to `~/.config/containers/containers.conf` on the host.
-2. Initializing `podman machine init` automatically mounts `~/.config/containers` into `/etc/containers` inside the Fedora CoreOS VM.
-3. Automatically symlinks `/etc/containers/containers.conf` to the VM user's config (`~core/.config/containers/containers.conf`) and restarts the Podman API service so all container executions immediately enforce these constraints.
+- [Helm Chart & Subchart Usage](docs/chart.md) — Consuming the image and reusable subchart from `lab-*` repos, `existingSecret` wiring, `initSchema`, storage, and `values.yaml` reference.
+- [Security & Hardened Architecture](docs/security.md) — Rootless UBI Dockerfile design, arbitrary UID / GID 0, read-only rootfs, PSS `restricted` compliance matrix, and hardened Podman setup.
+- [Testing & Validation](docs/testing.md) — Local Compose (`compose.yml` / `compose.upstream.yml`), Podman Play Kube, live Kubernetes Helm verification, and Trivy scans.
 
 ---
 
-## Testing & Validation Process
+## Directory Structure
 
-This repository defines a 4-tier testing process to validate container security, manifest generation, and runtime compatibility from local development through to production cluster deployment.
-
-```
-┌─────────────────────────┐     ┌─────────────────────────┐     ┌─────────────────────────┐     ┌─────────────────────────┐
-│ Tier 1: Upstream Test   │ ──> │ Tier 2: Modified Test   │ ──> │ Tier 3: Podman Play     │ ──> │ Tier 4: K8s Cluster     │
-│ Surface root & cap gaps │     │ Verify non-root & fixes │     │ Validate K8s manifests  │     │ Live Helm verification  │
-│ (compose.upstream.yml)  │     │ (compose.yml)           │     │ (podman play kube)      │     │ (helm install)          │
-└─────────────────────────┘     └─────────────────────────┘     └─────────────────────────┘     └─────────────────────────┘
-```
-
-### Tier 1: Upstream Baseline Comparison (`compose.upstream.yml`)
-
-The [`compose.upstream.yml`](compose.upstream.yml) configuration runs the original, unmodified upstream container image (`mariadb:12-ubi`):
-
-```sh
-# Start upstream container
-podman compose -f compose.upstream.yml up -d
-
-# Stop upstream container
-podman compose -f compose.upstream.yml down
-```
-
-**Why test upstream?**
-Running the unmodified image against your restricted Podman environment simulates deploying standard public images directly into hardened Kubernetes environments. This will typically surface common failures:
-- Processes attempting to run as `root` (UID 0) or user `mysql` (UID 999) without arbitrary UID flexibility.
-- Inability to write to system, run, or database directories without proper group 0 (`root` group) permissions.
-- Disallowed operations and capability rejections under restricted SCC / PSA profiles.
-
----
-
-### Tier 2: Modified Image Local Validation (`compose.yml`)
-
-The [`compose.yml`](compose.yml) configuration builds and runs the customized `Dockerfile` containing the adaptations required for rootless, hardened container execution:
-
-```sh
-# Build and start the modified compliant container
-mise run compose
-# or: podman compose up -d --build
-
-# View container logs
-mise run logs
-# or: podman compose logs -f
-
-# Stop modified stack
-mise run down
-# or: podman compose down
-```
-
-**What this verifies:**
-- Rootless image build and layer assembly without host root privileges.
-- Non-root user execution (`USER 1031`).
-- Root group ownership (`chgrp -R 0`) and group read/write permissions (`chmod -R g+rwX`) on `/var/lib/mysql`, `/run/mariadb`, `/var/log/mysql`, and `/docker-entrypoint-initdb.d`.
-- Persistent volume storage via `mdbdata`.
-- Automatic schema initialization by mounting [`schema.sql`](schema.sql) into `/docker-entrypoint-initdb.d/schema.sql:z`.
-
-**Default Credentials:**
-- **Port:** `3306`
-- **Database:** `mariadb`
-- **User:** `mariadb`
-- **Password:** `replaceme`
-- **Root Password:** `really_replaceme`
-
----
-
-### Tier 3: Local Kubernetes Manifest Testing (`mise run play`)
-
-Before deploying to an actual Kubernetes cluster, you can test the rendered Kubernetes manifests locally using Podman's built-in `play kube` feature.
-
-```sh
-# Render templates and play Kubernetes manifests locally
-mise run play
-
-# Teardown the played pod and resources
-mise run play-d
-```
-
-**How `mise run play` works:**
-1. Triggers the dependent task `mise run helm-t`, which executes:
-   ```sh
-   helm dependency build chart/
-   helm template test chart/ > rendered.yaml
-   ```
-2. Executes `podman play kube rendered.yaml --publish-all`, which:
-   - Reads the multi-document Kubernetes YAML (`ConfigMap`, `PersistentVolumeClaim`, `Service`, `Deployment`).
-   - Creates a local Podman pod matching the Kubernetes `Deployment` specification.
-   - Applies the pod's `securityContext` (`runAsNonRoot: true`, capabilities drop, seccomp profile).
-   - Mounts the persistent volume and ConfigMap into the container at `/var/lib/mysql` and `/docker-entrypoint-initdb.d/`.
-   - Exposes container port `3306`.
-
-**Inspecting the local play deployment:**
-```sh
-# View running pods created by play kube
-podman pod ps
-
-# View container status within the pod
-podman ps --filter "pod=mariadb"
-
-# Check container logs within the pod
-podman logs -f mariadb-pod-mariadb
-```
-
-**Teardown:**
-```sh
-mise run play-d
-# or: podman play kube rendered.yaml --down
+```text
+.
+├── .github/
+│   ├── dependabot.yml
+│   └── workflows/
+│       ├── cleanup-ghcr.yml         # Scheduled cleanup of untagged GHCR versions
+│       ├── dependabot-auto-merge.yml
+│       ├── lint.yml                 # actionlint, commitlint, hadolint, shellcheck
+│       ├── release.yml              # Semantic release, OCI image build, and Helm publish
+│       ├── security.yml             # betterleaks, SBOM, trivy-fs, trivy-config, zizmor
+│       ├── test_release.yml         # PR dry-run for release, OCI build, and Helm chart
+│       └── trivy-image.yml          # Scheduled CVE scan of published GHCR image
+├── deploy/
+│   └── helm/
+│       ├── Chart.yaml               # Helm chart metadata
+│       ├── values.yaml              # Default configuration values
+│       ├── config/
+│       │   └── schema.sql           # Init schema for ConfigMap
+│       └── templates/               # Deployment, Service, PVC, Secret, ConfigMap
+├── docs/
+│   ├── README.md                    # Documentation index
+│   ├── chart.md                     # Subchart consumption, secrets, storage, and values
+│   ├── security.md                  # Rootless image, PSS restricted matrix, Podman setup
+│   └── testing.md                   # Compose, Podman Play Kube, K8s, and Trivy validation
+├── Dockerfile                       # Rootless MariaDB image (mariadb:12.3-ubi)
+├── compose.yml                      # Local hardened build compose stack
+├── compose.upstream.yml             # Unmodified upstream comparison compose stack
+├── schema.sql                       # Local Compose init schema
+├── hk.pkl                           # hk git hooks and checks configuration
+├── mise.toml                        # Mise tools and tasks
+└── README.md
 ```
 
 ---
 
-### Tier 4: Cluster Deployment & Testing on Kubernetes (`mise run helm-i`)
-
-The final phase validates the workload on a live Kubernetes cluster. This tests real-world Pod Security Admission (PSA) enforcement, CSI storage provisioning, network policies, and database startup.
-
-#### 1. Cluster Prerequisites & Configuration
-
-Ensure your `kubectl` context points to your Kubernetes cluster:
-```sh
-kubectl config current-context
-```
-
-Ensure the container image is accessible to your cluster nodes (e.g., built and pushed to GitHub Container Registry `ghcr.io` or your local registry):
-```sh
-# Build image locally with target tag
-mise run build
-```
-
-Configure `chart/values.yaml`:
-- **StorageClass**: If your cluster uses a specific CSI storage provisioner (e.g., `local-path`, `mayastor`, `ceph-block`), configure `mariadb.storageClass` in `values.yaml` or leave it empty `""` to use the cluster's default StorageClass.
-- **Security Context & fsGroup**: Under `mariadb.podSecurityContext`, `fsGroup: 1031` ensures mounted storage has permissions accessible by the non-root container user in hardened Kubernetes environments.
-
-#### 2. Linting & Template Validation
-
-```sh
-# Lint the chart for syntax and formatting errors
-mise run helm-l
-
-# Inspect the rendered manifests before installation
-mise run helm-t
-cat rendered.yaml
-```
-
-#### 3. Deploying to the Cluster
-
-Install the Helm chart release:
-```sh
-mise run helm-i
-# or: helm install test chart/
-```
-
-#### 4. Verifying PSS Compliance & Health
-
-Check the pod status and verify that Kubernetes Pod Security Admission (PSA) allowed the pod to run:
-
-```sh
-# Check pod deployment status
-kubectl get pods -l app=mariadb
-
-# Inspect pod details and events for security policy rejections
-kubectl describe pod -l app=mariadb
-```
-
-> [!TIP]
-> If your namespace enforces the `restricted` Pod Security Standard and there are non-compliant settings (such as missing `runAsNonRoot` or un-dropped capabilities), `kubectl describe pod` will show warning events from the `pod-security` admission controller.
-
-Check the application logs:
-```sh
-kubectl logs -l app=mariadb -f
-```
-
-Verify persistent storage and schema initialization inside the pod:
-```sh
-kubectl exec -it deployment/mariadb -- ls -la /var/lib/mysql
-kubectl exec -it deployment/mariadb -- mariadb -u mariadb -p -e "SHOW DATABASES;"
-```
-
-Verify network access via port-forwarding:
-```sh
-kubectl port-forward svc/mariadb 3306:3306
-```
-
-#### 5. Uninstalling from the Cluster
-
-When testing is complete, clean up the release:
-```sh
-mise run helm-u
-# or: helm uninstall test
-```
-
----
-
-## Kubernetes Deployment (Helm)
-
-The [`chart/`](chart/) directory contains a production-ready Helm chart tailored for Kubernetes.
-
-### Installing the Chart
-
-```bash
-helm upgrade --install mariadb ./chart \
-  --namespace mariadb \
-  --create-namespace \
-  --set mariadb.rootPassword="<your-strong-root-password>" \
-  --set mariadb.password="<your-strong-user-password>"
-```
-
-### Chart Configuration
-
-Key configuration parameters in [`chart/values.yaml`](chart/values.yaml):
-
-| Parameter | Description | Default |
-|---|---|---|
-| `mariadb.name` | Deployment and service name | `mariadb` |
-| `mariadb.image` | Container image repository | `ghcr.io/joeckr/mariadb` |
-| `mariadb.tag` | Container image tag | `latest` |
-| `mariadb.replicaCount` | Number of replicas | `1` |
-| `mariadb.port` | MariaDB port | `3306` |
-| `mariadb.db` | Default database to create | `mariadb` |
-| `mariadb.user` | Database user account | `mariadb` |
-| `mariadb.password` | Password for user account | `changeme` |
-| `mariadb.rootPassword` | Root administrative password | `really_replaceme` |
-| `mariadb.storageSize` | PVC storage request | `1Gi` |
-| `mariadb.storageAccessMode` | PVC access mode | `ReadWriteOnce` |
-| `mariadb.storageClass` | PVC StorageClass (`""` uses cluster default) | `""` |
-| `mariadb.podSecurityContext` | Pod security context (runAsNonRoot, seccompProfile, fsGroup) | `runAsNonRoot: true`, `RuntimeDefault`, `fsGroup: 1031` |
-| `mariadb.securityContext` | Container security context (capabilities, allowPrivilegeEscalation) | `allowPrivilegeEscalation: false`, `drop: [ALL]` |
-| `initSchema.enabled` | Mount and execute `schema.sql` on first boot | `true` |
-
----
-
-## Database Initialization (`schema.sql`)
-
-MariaDB executes scripts found in `/docker-entrypoint-initdb.d/` on first startup when the database directory is empty.
-
-- **Local Development:** [`compose.yml`](compose.yml) binds [`schema.sql`](schema.sql) directly into `/docker-entrypoint-initdb.d/schema.sql:z`.
-- **Helm Chart:** When `initSchema.enabled: true`, the chart creates a ConfigMap from [`chart/config/schema.sql`](chart/config/schema.sql) and mounts it into the container.
-- If you do not require initialization schemas, disable it via `--set initSchema.enabled=false` or remove the volume mount from `compose.yml`.
-
----
-
-## Development & Maintenance
-
-This repository utilizes [`mise`](https://mise.jdx.dev/) for developer toolchain management and [`hk`](https://github.com/jdx/hk) for git hooks and linting.
+## Quick Start & Tasks
 
 ### Setup
 
 ```bash
-# Install toolchain and set up git hooks
+# Install tools and git hooks
 mise run install
 ```
 
@@ -346,34 +94,35 @@ Run tasks with `mise run <task>`:
 
 | Task | Description | Command |
 |---|---|---|
-| `install` | Install tools and set up git hooks | `hk install --mise` |
+| `install` | Install tools, set up git hooks, and apply GitHub repo settings | `hk install --mise` (depends on `repo-settings`) |
+| `repo-settings` | Enable delete-branch-on-merge, security alerts, and branch ruleset via `gh` | `gh repo edit ...` |
 | `hk` (or `check`) | Run all linters and hook checks | `hk check --all` |
-| `compose` | Start local container stack with Podman Compose | `podman compose up -d --build` |
+| `build` | Build container image locally with Podman Buildx | `podman buildx build --platform linux/amd64 -t ghcr.io/joeckr/mariadb:test . --load` |
+| `compose` | Build and start local container stack with Podman Compose | `podman compose up -d --build` |
 | `down` | Stop local Podman Compose stack | `podman compose down` |
 | `logs` | View Podman Compose logs | `podman compose logs -f` |
 | `play` | Test Helm chart manifests locally with Podman Play Kube | `podman play kube rendered.yaml --publish-all` |
 | `play-d` | Stop and remove Podman Play Kube pods | `podman play kube rendered.yaml --down` |
-| `helm-d` | Build Helm chart dependencies | `helm dependency build chart/` |
-| `helm-l` | Lint Helm chart | `helm lint chart/` |
-| `helm-t` | Render Helm chart templates to `rendered.yaml` | `helm template test chart/ > rendered.yaml` |
-| `helm-i` | Install Helm chart to current Kubernetes cluster | `helm install test chart/` |
+| `helm-d` | Build Helm chart dependencies | `helm dependency build deploy/helm/` |
+| `helm-l` | Lint Helm chart | `helm lint deploy/helm/` |
+| `helm-t` | Render Helm chart templates to `rendered.yaml` | `helm template test deploy/helm/ > rendered.yaml` |
+| `helm-i` | Install Helm chart to current Kubernetes cluster | `helm install test deploy/helm/` |
 | `helm-u` | Uninstall Helm chart release from cluster | `helm uninstall test` |
-| `build` | Build container image locally with Podman Buildx | `podman buildx build --platform linux/amd64 -t ghcr.io/joeckr/mariadb:test . --load` |
+| `trivy-config` | Scan `deploy/` for IaC misconfigurations | `trivy config --severity CRITICAL,HIGH --exit-code 1 deploy` |
 | `trivy-fs` | Scan repository filesystem for security vulnerabilities | `trivy fs .` |
-| `trivy-i` | Scan built container image with Trivy | `trivy image ghcr.io/joeckr/mariadb:test` |
-
-### Linters & Quality Checks
-
-The CI pipeline and `hk` run automated checks on every push and PR:
-- **Hadolint**: Dockerfile linting and best practices (`DL3066` numeric user ID compliance).
-- **Actionlint & Zizmor**: GitHub Actions workflow syntax and security audits.
-- **Shellcheck**: Shell script analysis.
-- **Yamllint**: YAML syntax and formatting validation.
-- **Tombi**: TOML linting and formatting.
-- **Helm Lint**: Helm chart validation.
-- **Betterleaks**: Secrets detection.
+| `trivy-i` | Build and scan container image with Trivy | `trivy image ghcr.io/joeckr/mariadb:test` |
 
 ---
+
+## Conventional Commits & Releases
+
+Commits must follow the [Conventional Commits](https://www.conventionalcommits.org/) specification:
+- `feat: add new feature` -> Triggers a **minor** release (e.g., `v0.4.0` -> `v0.5.0`).
+- `fix: resolve issue` -> Triggers a **patch** release (e.g., `v0.4.0` -> `v0.4.1`).
+- `feat!: breaking change` -> Triggers a **major** release.
+- `chore:`, `docs:`, `ci:`, `test:`, `refactor:` -> Maintenance changes (no release bump).
+
+Upon merging to `main`, `release.yml` automatically computes the next version (including Dependabot base-image bumps via `dependabot-semver: true`), updates `version` and `appVersion` in `deploy/helm/Chart.yaml`, creates a Git tag and GitHub Release, builds and pushes multi-arch images to `ghcr.io/joeckr/mariadb`, and publishes the Helm chart to GHCR.
 
 ## Support
 
@@ -383,4 +132,4 @@ If you find this project useful, consider supporting my work on [Ko-fi](https://
 
 ## License
 
-Please refer to the `LICENSE` file for details.
+Licensed under the Apache License, Version 2.0. Please refer to the [LICENSE](LICENSE) file for details. This license applies to the repository files (Dockerfiles, scripts, configurations, and Helm charts); upstream software packaged inside the container image retains its respective license (documented in the published SBOM).
